@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     eta_fallback_distance_km: float = 4.0
     max_cart_item_quantity: int = 50
 
+    order_confirmation_ttl_seconds: int = 300
+    high_value_order_threshold: int = 2000
+    order_sim_step_seconds: int = 5
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
