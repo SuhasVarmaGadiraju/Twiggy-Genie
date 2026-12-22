@@ -2,25 +2,38 @@
 
 Full-stack AI-assisted food discovery and ordering platform built on the Twiggy Genie v1 dataset.
 
+## Current Project Status
+
+- **Completed (Phases 1–6):** Dataset analysis, monorepo setup, PostgreSQL + Alembic schema (`0001`–`0005`), idempotent seeding (120 restaurants, 3,000 dishes), JWT/Argon2id authentication & profiles, `POST /api/eval/token`, restaurant/menu discovery, ETA & availability services, deterministic dietary/allergen/budget guardrails, persistent versioned carts, secure order preview & confirmation, high-value (> ₹2,000) two-stage confirmation, transactional order placement, restart-safe order status simulator, tracking, and cancellation.
+- **Pending Future Phases (Phases 7+):** Authenticated Streamable HTTP MCP server, Genie AI agent, full customer/agent frontend UI, end-to-end `evals/` harness against the 40 intents, and production deployment.
+
 ## Repository Structure
 
 ```text
 .
-├── backend/              # FastAPI + SQLAlchemy + PostgreSQL backend
+├── backend/              # FastAPI + SQLAlchemy + Alembic + PostgreSQL backend
+│   ├── alembic/          # Database migrations (0001 through 0005)
 │   ├── app/
-│   │   ├── core/         # Environment-based configuration
-│   │   ├── db/           # SQLAlchemy engine, session, and base model
-│   │   └── main.py       # FastAPI application and /api/health endpoint
-│   └── requirements.txt  # Minimal Python dependencies
-├── frontend/             # React + Vite + Tailwind CSS + ESLint frontend
+│   │   ├── api/          # Auth, profile, eval, catalog, cart, and order routers
+│   │   ├── core/         # Settings, constants, allergen normalization, JWT/Argon2 security, errors
+│   │   ├── db/           # SQLAlchemy engine, session, and idempotent seed script
+│   │   ├── models/       # Restaurant, Dish, User, UserProfile, Cart, Order models
+│   │   ├── schemas/      # Pydantic request/response contracts
+│   │   ├── services/     # Reusable catalog, cart, ETA, availability, guardrails, order & simulator services
+│   │   └── main.py       # FastAPI application, CORS, error handler, and simulator lifespan
+│   ├── tests/            # 31 isolated backend unit & integration tests
+│   └── requirements.txt
+├── frontend/             # React + Vite + Tailwind CSS + ESLint baseline shell
 │   ├── src/
 │   │   ├── lib/          # Environment-based API client
 │   │   └── App.jsx       # Application shell with backend health check
 │   └── package.json
 ├── twiggy_genie_v1/      # Supplied dataset (120 restaurants, 3,000 dishes, 40 intents)
-├── evals/                # Evaluation harness for the 40 sample user intents
-├── docs/                 # Project documentation & dataset analysis
-│   └── DATASET_ANALYSIS.md
+├── evals/                # Reserved for end-to-end intent evaluation harness
+├── docs/                 # Project documentation
+│   ├── DATASET_ANALYSIS.md
+│   ├── COMMERCE_AND_GUARDRAILS.md
+│   └── ORDERS_AND_CONFIRMATION.md
 ├── ARCHITECTURE.md       # System architecture and design decisions
 ├── .env.example          # Environment variable template
 └── .gitignore
@@ -37,27 +50,31 @@ Full-stack AI-assisted food discovery and ordering platform built on the Twiggy 
 
 ### 1. Environment Configuration
 
-Copy `.env.example` to `.env` and adjust values as needed:
+Copy `.env.example` to `.env` and set `DATABASE_URL` and `JWT_SECRET_KEY`:
 
 ```bash
 cp .env.example .env
 ```
 
-### 2. Backend (FastAPI)
+### 2. Backend (FastAPI + PostgreSQL)
 
 ```bash
 cd backend
 python -m venv .venv
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
 
 pip install -r requirements.txt
+python -m alembic upgrade head
+python -m app.db.seed
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Verify health endpoint: `GET http://127.0.0.1:8000/api/health`
+Run backend tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ### 3. Frontend (React + Vite + Tailwind CSS)
 
