@@ -23,6 +23,10 @@ class Settings(BaseSettings):
 
     dataset_dir: str = "./twiggy_genie_v1"
 
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_expire_minutes: int = 1440
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
