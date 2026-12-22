@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 1440
 
+    eta_speed_kmph: float = 24.0
+    eta_fallback_distance_km: float = 4.0
+    max_cart_item_quantity: int = 50
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",

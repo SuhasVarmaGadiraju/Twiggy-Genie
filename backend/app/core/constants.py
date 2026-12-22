@@ -11,6 +11,18 @@ _CITY_LOOKUP: dict[str, str] = {city.lower(): city for city in SUPPORTED_CITIES}
 
 USER_DIETS: tuple[str, ...] = ("veg", "nonveg", "jain", "eggetarian")
 
+DATASET_ALLERGENS: frozenset[str] = frozenset(
+    {"dairy", "gluten", "soy", "peanut", "tree_nut", "egg", "shellfish"}
+)
+
+# Strictness rank (higher = more restrictive) for request-level narrowing.
+DIET_STRICTNESS_RANK: dict[str, int] = {
+    "nonveg": 0,
+    "eggetarian": 1,
+    "veg": 2,
+    "jain": 3,
+}
+
 # Explicit mapping from user profile diet to compatible dish veg_type values.
 COMPATIBLE_DISH_VEG_TYPES: dict[str, tuple[str, ...]] = {
     "veg": ("veg",),
