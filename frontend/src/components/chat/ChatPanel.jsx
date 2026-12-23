@@ -6,6 +6,7 @@ import { formatINR } from '../../lib/formatters'
 import ErrorBanner from '../common/ErrorBanner'
 import StatusBadge from '../common/StatusBadge'
 import OrderPreviewCard from './OrderPreviewCard'
+import SafeMarkdown from './SafeMarkdown'
 import ToolTrace from './ToolTrace'
 
 export default function ChatPanel({
@@ -125,13 +126,13 @@ export default function ChatPanel({
                     </div>
                   )}
                   <div
-                    className={`max-w-xl rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                    className={`max-w-xl rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                       isUser
-                        ? 'bg-orange-600 text-white'
+                        ? 'whitespace-pre-wrap bg-orange-600 text-white'
                         : 'border border-[#E7E0D6] bg-white text-stone-800'
                     }`}
                   >
-                    {msg.content}
+                    {isUser ? msg.content : <SafeMarkdown content={msg.content} />}
                   </div>
                 </div>
               )

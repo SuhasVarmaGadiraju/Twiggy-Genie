@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import ChatPanel from './chat/ChatPanel'
+import SafeMarkdown from './chat/SafeMarkdown'
 import OrderTimeline from './orders/OrderTimeline'
 
 describe('ChatPanel & OrderTimeline', () => {
@@ -76,5 +77,19 @@ describe('ChatPanel & OrderTimeline', () => {
       />,
     )
     expect(screen.getByText('Order Cancelled')).toBeInTheDocument()
+  })
+
+  it('renders Markdown bold, bullet lists, and paragraphs safely without raw HTML injection', () => {
+    const { container } = render(
+      <SafeMarkdown
+        content={'Here are **great** options:\n- **Idli Sambar** (`D0011`)\n- **Masala Dosa**\n\n<script>alert("xss")</script>'}
+      />,
+    )
+    expect(screen.getByText('great').tagName).toBe('STRONG')
+    expect(screen.getByText('Idli Sambar').tagName).toBe('STRONG')
+    expect(screen.getByText('D0011').tagName).toBe('CODE')
+    expect(container.querySelectorAll('li')).toHaveLength(2)
+    expect(container.querySelector('script')).toBeNull()
+    expect(screen.getByText(/<script>alert\("xss"\)<\/script>/)).toBeInTheDocument()
   })
 })
