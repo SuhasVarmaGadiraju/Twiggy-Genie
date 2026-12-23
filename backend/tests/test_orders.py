@@ -364,6 +364,42 @@ class OrdersAndConfirmationTests(unittest.TestCase):
         latest = self.client.get("/api/orders/latest", headers=headers).json()
         self.assertEqual(latest["id"], oid2)
 
+    def test_order_tracking_sse_stream_and_ownership(self) -> None:
+        headers_a, _ = self._eval_user(diet="veg", city="Bengaluru", budget=2000)
+        headers_b, _ = self._eval_user(diet="veg", city="Bengaluru", budget=2000)
+        dish_id = "D0001"
+
+        self.client.post(
+            "/api/cart/items",
+            headers=headers_a,
+            json={"dish_id": dish_id, "quantity": 1},
+        )
+        conf_id = self.client.post(
+            "/api/orders/preview", headers=headers_a
+        ).json()["confirmation_id"]
+        order_id = self.client.post(
+            "/api/orders/place",
+            headers=headers_a,
+            json={"confirmation_id": conf_id},
+        ).json()["id"]
+
+        # Another user cannot stream this order
+        forbidden = self.client.get(
+            f"/api/orders/{order_id}/stream", headers=headers_b
+        )
+        self.assertEqual(forbidden.status_code, 404)
+
+        # Cancel order so stream emits terminal order_status + stream_end and closes cleanly
+        self.client.post(f"/api/orders/{order_id}/cancel", headers=headers_a)
+        with self.client.stream(
+            "GET", f"/api/orders/{order_id}/stream", headers=headers_a
+        ) as stream_res:
+            self.assertEqual(stream_res.status_code, 200)
+            body = "".join(stream_res.iter_text())
+        self.assertIn("event: order_status", body)
+        self.assertIn("event: stream_end", body)
+        self.assertIn('"status":"CANCELLED"', body)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,12 +1,16 @@
+import asyncio
+import json
 import uuid
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_profile
+from app.core.config import get_settings
 from app.core.exceptions import CommerceError
 from app.core.security import get_current_user
-from app.db.session import get_db
+from app.db.session import SessionLocal, get_db
 from app.models import User, UserProfile
 from app.schemas.orders import (
     AcknowledgeHighValueRequest,
@@ -118,6 +122,74 @@ def track_order_endpoint(
     """Track a user-owned order with simulated status progression."""
     return order_service.track_order(
         db, current_user, _parse_order_uuid(order_id)
+    )
+
+
+@router.get("/{order_id}/stream")
+async def stream_order_status_endpoint(
+    order_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Stream live simulated status updates for a user-owned order over SSE."""
+    order_uuid = _parse_order_uuid(order_id)
+    initial_track = order_service.track_order(db, current_user, order_uuid)
+    user_id = current_user.id
+    poll_interval = max(1, min(3, get_settings().order_sim_step_seconds))
+    terminal_statuses = {"DELIVERED", "CANCELLED"}
+
+    async def event_generator():
+        last_status = initial_track.order.status
+        last_history_len = len(initial_track.order.status_history)
+
+        yield f"event: order_status\ndata: {initial_track.model_dump_json()}\n\n"
+        if last_status in terminal_statuses:
+            yield f"event: stream_end\ndata: {json.dumps({'status': last_status})}\n\n"
+            return
+
+        ticks_without_change = 0
+        while True:
+            if await request.is_disconnected():
+                break
+            await asyncio.sleep(poll_interval)
+            if await request.is_disconnected():
+                break
+
+            with SessionLocal() as stream_db:
+                stream_user = stream_db.get(User, user_id)
+                if stream_user is None:
+                    break
+                try:
+                    current_track = order_service.track_order(
+                        stream_db, stream_user, order_uuid
+                    )
+                except CommerceError:
+                    break
+
+            curr_status = current_track.order.status
+            curr_len = len(current_track.order.status_history)
+            if curr_status != last_status or curr_len != last_history_len:
+                last_status = curr_status
+                last_history_len = curr_len
+                ticks_without_change = 0
+                yield f"event: order_status\ndata: {current_track.model_dump_json()}\n\n"
+                if curr_status in terminal_statuses:
+                    yield f"event: stream_end\ndata: {json.dumps({'status': curr_status})}\n\n"
+                    break
+            else:
+                ticks_without_change += 1
+                if ticks_without_change >= 5:
+                    ticks_without_change = 0
+                    yield f"event: heartbeat\ndata: {json.dumps({'status': curr_status})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+        },
     )
 
 
