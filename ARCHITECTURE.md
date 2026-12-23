@@ -4,7 +4,7 @@
 
 Twiggy Genie is a full-stack commerce and conversational ordering application structured as a monorepo with a FastAPI backend, PostgreSQL 18 (SQLAlchemy 2.x + Alembic), and a React + Vite + Tailwind CSS frontend baseline.
 
-## Implemented Components (Phases 1–7)
+## Implemented Components (Phases 1–8)
 
 ### 1. Backend (`backend/`)
 - **Configuration (`app/core/config.py`):** `pydantic-settings` loading from `.env` with separate `DATABASE_URL` (local dev) and `PRODUCTION_DATABASE_URL` (selected when `APP_ENV=production`), `JWT_SECRET_KEY` (no hardcoded secrets), and configurable ETA/confirmation/simulator parameters.
@@ -19,6 +19,7 @@ Twiggy Genie is a full-stack commerce and conversational ordering application st
   - Orders: `/api/orders/preview`, `/api/orders/acknowledge-high-value`, `/api/orders/place`, `/api/orders`, `/api/orders/latest`, `/api/orders/{id}`, `/api/orders/{id}/track`, `/api/orders/{id}/cancel`.
 - **Service Layer (`app/services/`):** Reusable, FastAPI-independent services for catalog discovery, transactional cart management (`SELECT ... FOR UPDATE`), deterministic diet/allergen/budget guardrails, Haversine ETA + city fallback, availability checks, order preview/placement/cancellation, and a restart-safe timestamp-driven order status simulator.
 - **MCP Server (`app/mcp/`):** Authenticated stateless Streamable HTTP MCP server (`mcp==2.4.1`) mounted at `/mcp`, reusing `decode_access_token` (`TwiggyTokenVerifier`) and `app/services/` for 8 mandatory tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`) and 3 optional cart-editing tools (`update_cart_item`, `remove_from_cart`, `clear_cart`). See [docs/MCP_SETUP.md](file:///D:/Twiggy-genie/docs/MCP_SETUP.md).
+- **Genie AI Agent (`app/agent/`, `app/api/routes/chat.py`, migration `0006_conversations_agent_state`):** Multi-turn conversational ordering agent powered by configurable `GeminiProvider` / `GroqProvider`, connecting to `/mcp` via `TwiggyMCPClient`, enforcing an application-controlled confirmation state machine, per-user conversation memory, and SSE streaming (`/api/chat/conversations/*`). See [docs/GENIE_AGENT.md](file:///D:/Twiggy-genie/docs/GENIE_AGENT.md).
 
 ### 2. Frontend (`frontend/`)
 - **Stack:** React 19 + Vite + Tailwind CSS v4 + ESLint.
@@ -27,7 +28,6 @@ Twiggy Genie is a full-stack commerce and conversational ordering application st
 ### 3. Dataset (`twiggy_genie_v1/`) & Documentation (`docs/`)
 - See [docs/DATASET_ANALYSIS.md](file:///D:/Twiggy%20Genie/docs/DATASET_ANALYSIS.md), [docs/COMMERCE_AND_GUARDRAILS.md](file:///D:/Twiggy%20Genie/docs/COMMERCE_AND_GUARDRAILS.md), and [docs/ORDERS_AND_CONFIRMATION.md](file:///D:/Twiggy%20Genie/docs/ORDERS_AND_CONFIRMATION.md).
 
-## Pending Future Phases (Phases 8+)
-- **Phase 8:** Genie AI agent with tool-calling and prompt-injection resilience.
+## Pending Future Phases (Phases 9+)
 - **Phase 9:** Full customer/agent frontend UI with SSE order status streaming.
 - **Phase 10:** End-to-end `evals/` benchmark against `twiggy_genie_v1/intents.json` and production deployment.

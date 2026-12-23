@@ -39,6 +39,14 @@ class Settings(BaseSettings):
     mcp_allowed_origins: str = "http://127.0.0.1:*,http://localhost:*,http://[::1]:*"
     mcp_server_url: str = "http://127.0.0.1:8000/mcp"
 
+    llm_provider: Literal["gemini", "groq"] = "gemini"
+    llm_model: str = "gemini-2.5-flash"
+    gemini_api_key: str = ""
+    groq_api_key: str = ""
+    agent_max_tool_calls: int = 8
+    agent_request_timeout_seconds: float = 30.0
+    agent_history_message_limit: int = 20
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
