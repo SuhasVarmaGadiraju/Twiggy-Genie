@@ -1,0 +1,63 @@
+# Twiggy Genie — Frontend Architecture & Reference (Phase 9)
+
+## 1. Stack & Structure
+
+- **Framework:** React 19 + Vite 6 + Tailwind CSS v4 + React Router + Lucide React
+- **Testing:** Vitest + React Testing Library + jsdom
+- **Design System:** Warm cream background (`#FAF7F2`), refined orange primary accent (`#EA580C`), charcoal text (`#1C1917`), soft neutral cards (`#FFFFFF` / `#F5F0E8`), subtle borders (`#E7E0D6`), keyboard-visible focus rings, and `prefers-reduced-motion` support.
+
+```text
+frontend/src/
+├── context/AuthContext.jsx      # Session restoration, login/register/logout, 401 handler
+├── hooks/
+│   ├── useAuth.js
+│   ├── useCart.js               # Authoritative REST cart state & mutations
+│   ├── useChat.js               # Conversation state, SSE chat stream, preview invalidation
+│   └── useOrderTracking.js      # Live order-status SSE + polling fallback
+├── lib/
+│   ├── api.js                   # Centralized Bearer-authenticated API client
+│   ├── sse.js                   # Fetch + ReadableStream SSE frame parser
+│   ├── constants.js             # Cities, diets, allergens, tool labels, starter prompts
+│   └── formatters.js            # INR currency, dates, short order IDs, error normalization
+├── components/
+│   ├── common/                  # ProtectedRoute, ErrorBanner, StatusBadge
+│   ├── layout/                  # Responsive Sidebar + mobile drawer
+│   ├── chat/                    # ChatPanel, ToolTrace, OrderPreviewCard
+│   ├── cart/                    # CartPanel (desktop sidebar + mobile drawer)
+│   └── orders/                  # OrderTimeline, CancelOrderDialog
+└── pages/                       # Login, Register, GenieDashboard, Profile, Orders, OrderDetails
+```
+
+## 2. Authentication & Session Flow
+
+- Uses `VITE_API_BASE_URL` (default `http://127.0.0.1:8000`).
+- Access tokens are stored in `sessionStorage` (`twiggy_genie_token`) and sent in `Authorization: Bearer <JWT>` headers — never in URLs or visible UI.
+- `401` responses trigger automatic session clearing and redirect to `/login`.
+
+## 3. Chat SSE Streaming, Tool Trace & Confirmation UI
+
+- `POST /api/chat/conversations/{id}/stream` is consumed via `streamSseRequest` (`fetch` + `AbortController`).
+- Live tool lifecycle events (`tool_call_started`, `tool_call_completed`, `tool_call_failed`) render in `ToolTrace` using user-friendly descriptions (`"Finding suitable restaurants"`, `"Preparing your order preview"`, etc.) without exposing JWTs, API keys, or raw confirmation tokens.
+- Assistant text (`assistant_delta`) is emitted per provider turn after the model finishes its response; tool events stream incrementally in real time.
+- `OrderPreviewCard` renders only when the conversation is in `AWAITING_ORDER_CONFIRMATION` or `AWAITING_HIGH_VALUE_CONFIRMATION`, sending explicit confirmation messages (`"Yes, place the order."` or `"Confirm order"` for `> ₹2,000` second stage) through the conversation workflow. Any manual cart edit invalidates stale previews.
+
+## 4. Live Order Tracking
+
+- `OrderDetails` (`/orders/:orderId`) connects to `GET /api/orders/{orderId}/stream` (SSE) and automatically falls back to polling `GET /api/orders/{orderId}/track` if the stream disconnects.
+- Displays the 5-stage lifecycle (`PLACED`, `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`, `DELIVERED`) plus `CANCELLED`, status timestamps, simulated delivery notice, and `CancelOrderDialog` when eligible.
+
+## 5. Setup & Commands
+
+```bash
+cd frontend
+npm install
+npm run dev      # http://127.0.0.1:5173
+npm run lint     # ESLint
+npm test         # Vitest unit & component suite (8/8 tests)
+npm run build    # Production Vite bundle
+```
+
+## 6. Known Limitations
+
+- `assistant_delta` emits full turn text after each LLM step rather than character-by-character token streaming.
+- Automated Chrome DevTools browser verification requires Chrome remote debugging (`chrome://inspect/#remote-debugging`); unit/component tests and production build are verified.

@@ -4,7 +4,7 @@
 
 Twiggy Genie is a full-stack commerce and conversational ordering application structured as a monorepo with a FastAPI backend, PostgreSQL 18 (SQLAlchemy 2.x + Alembic), and a React + Vite + Tailwind CSS frontend baseline.
 
-## Implemented Components (Phases 1–8)
+## Implemented Components (Phases 1–9)
 
 ### 1. Backend (`backend/`)
 - **Configuration (`app/core/config.py`):** `pydantic-settings` loading from `.env` with separate `DATABASE_URL` (local dev) and `PRODUCTION_DATABASE_URL` (selected when `APP_ENV=production`), `JWT_SECRET_KEY` (no hardcoded secrets), and configurable ETA/confirmation/simulator parameters.
@@ -22,12 +22,11 @@ Twiggy Genie is a full-stack commerce and conversational ordering application st
 - **Genie AI Agent (`app/agent/`, `app/api/routes/chat.py`, migration `0006_conversations_agent_state`):** Multi-turn conversational ordering agent powered by configurable `GeminiProvider` / `GroqProvider`, connecting to `/mcp` via `TwiggyMCPClient`, enforcing an application-controlled confirmation state machine, per-user conversation memory, and SSE streaming (`/api/chat/conversations/*`). See [docs/GENIE_AGENT.md](file:///D:/Twiggy-genie/docs/GENIE_AGENT.md).
 
 ### 2. Frontend (`frontend/`)
-- **Stack:** React 19 + Vite + Tailwind CSS v4 + ESLint.
-- **Current Scope:** Baseline application shell (`src/App.jsx`) and environment-based API client (`src/lib/api.js`) verifying `/api/health`.
+- **Stack:** React 19 + Vite 6 + Tailwind CSS v4 + React Router + Lucide React + Vitest.
+- **Implemented Scope:** Complete customer & Genie AI interface (`Login`, `Register`, `GenieDashboard`, `Profile`, `Orders`, `OrderDetails`), fetch-based SSE streaming for Genie chat (`/api/chat/conversations/{id}/stream`) and live order tracking (`/api/orders/{id}/stream`), readable tool-call trace, live cart synchronization, and application-controlled confirmation & high-value UI. See [docs/FRONTEND.md](file:///D:/Twiggy-genie/docs/FRONTEND.md).
 
 ### 3. Dataset (`twiggy_genie_v1/`) & Documentation (`docs/`)
 - See [docs/DATASET_ANALYSIS.md](file:///D:/Twiggy%20Genie/docs/DATASET_ANALYSIS.md), [docs/COMMERCE_AND_GUARDRAILS.md](file:///D:/Twiggy%20Genie/docs/COMMERCE_AND_GUARDRAILS.md), and [docs/ORDERS_AND_CONFIRMATION.md](file:///D:/Twiggy%20Genie/docs/ORDERS_AND_CONFIRMATION.md).
 
-## Pending Future Phases (Phases 9+)
-- **Phase 9:** Full customer/agent frontend UI with SSE order status streaming.
+## Pending Future Phases (Phase 10)
 - **Phase 10:** End-to-end `evals/` benchmark against `twiggy_genie_v1/intents.json` and production deployment.
