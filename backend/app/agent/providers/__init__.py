@@ -18,7 +18,7 @@ def get_llm_provider(settings: Settings | None = None) -> BaseLLMProvider:
     if cfg.llm_provider == "gemini":
         return GeminiProvider(
             api_key=cfg.gemini_api_key,
-            model=cfg.llm_model or "gemini-2.5-flash",
+            model=cfg.llm_model or "gemini-3.5-flash-lite",
         )
     if cfg.llm_provider == "groq":
         model = cfg.llm_model

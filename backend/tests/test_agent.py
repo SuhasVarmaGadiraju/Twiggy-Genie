@@ -22,6 +22,7 @@ from app.agent.providers.base import (
     LLMUsage,
     ToolDefinition,
 )
+from app.agent.providers.gemini import _to_gemini_contents
 from app.core.security import decode_access_token
 from app.db.session import SessionLocal
 from app.main import app
@@ -194,6 +195,37 @@ class GenieAgentTests(unittest.TestCase):
         allowed_exp, _, _, _ = authorize_place_order(state, "Yes")
         self.assertFalse(allowed_exp)
         self.assertEqual(state.workflow_state, "CART_READY")
+
+    def test_gemini_thought_signature_preserved_in_contents(self) -> None:
+        sig = b"test-thought-signature-bytes"
+        contents = _to_gemini_contents(
+            [
+                LLMMessage(role="user", content="Find veg food"),
+                LLMMessage(
+                    role="assistant",
+                    content="",
+                    tool_calls=[
+                        LLMToolCall(
+                            id="call_1",
+                            name="search_restaurants",
+                            arguments={"diet": "veg"},
+                            thought_signature=sig,
+                        )
+                    ],
+                ),
+                LLMMessage(
+                    role="tool",
+                    tool_call_id="call_1",
+                    tool_name="search_restaurants",
+                    content='{"items": []}',
+                ),
+            ]
+        )
+        self.assertEqual(len(contents), 3)
+        fc_part = contents[1].parts[0]
+        self.assertEqual(fc_part.thought_signature, sig)
+        self.assertEqual(fc_part.function_call.name, "search_restaurants")
+        self.assertEqual(fc_part.function_call.id, "call_1")
 
     def test_end_to_end_ordering_confirmation_gate_and_ownership(self) -> None:
         tok_a = self._eval_token(diet="veg", allergens=["peanuts"], city="Bengaluru", budget=500)

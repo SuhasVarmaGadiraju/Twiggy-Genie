@@ -33,9 +33,13 @@ def _to_gemini_contents(messages: list[LLMMessage]) -> list[genai_types.Content]
                 parts.append(genai_types.Part.from_text(text=msg.content))
             for tc in msg.tool_calls:
                 parts.append(
-                    genai_types.Part.from_function_call(
-                        name=tc.name,
-                        args=tc.arguments,
+                    genai_types.Part(
+                        function_call=genai_types.FunctionCall(
+                            id=tc.id,
+                            name=tc.name,
+                            args=tc.arguments,
+                        ),
+                        thought_signature=tc.thought_signature,
                     )
                 )
             if parts:
@@ -74,7 +78,7 @@ class GeminiProvider(BaseLLMProvider):
 
     provider_name = "gemini"
 
-    def __init__(self, *, api_key: str, model: str = "gemini-2.5-flash") -> None:
+    def __init__(self, *, api_key: str, model: str = "gemini-3.5-flash-lite") -> None:
         if not api_key:
             raise LLMProviderError(
                 code="PROVIDER_NOT_CONFIGURED",
@@ -155,9 +159,10 @@ class GeminiProvider(BaseLLMProvider):
                     args = dict(fc.args) if getattr(fc, "args", None) else {}
                     tool_calls.append(
                         LLMToolCall(
-                            id=f"call_{uuid.uuid4().hex[:12]}",
+                            id=getattr(fc, "id", None) or f"call_{uuid.uuid4().hex[:12]}",
                             name=fc.name,
                             arguments=args,
+                            thought_signature=getattr(part, "thought_signature", None),
                         )
                     )
 

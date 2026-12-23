@@ -30,7 +30,7 @@ Configure in `.env` (never commit secrets):
 
 ```env
 LLM_PROVIDER=gemini          # or groq
-LLM_MODEL=gemini-2.5-flash   # or llama-3.3-70b-versatile for groq
+LLM_MODEL=gemini-3.5-flash-lite   # or llama-3.3-70b-versatile for groq
 GEMINI_API_KEY=              # required when LLM_PROVIDER=gemini
 GROQ_API_KEY=                # required when LLM_PROVIDER=groq
 MCP_SERVER_URL=http://127.0.0.1:8000/mcp
@@ -82,6 +82,11 @@ All endpoints require `Authorization: Bearer <JWT>` and enforce `conversation.us
 cd backend
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
-- **Automated suite:** `41/41` tests passing (`31` commerce/DB/order tests + `6` Streamable HTTP MCP tests + `4` Genie agent tests using `ScriptedLLMProvider` against the live `/mcp` server and PostgreSQL 18).
-- **Real-LLM end-to-end verification:** Pending configuration of `GEMINI_API_KEY` or `GROQ_API_KEY` in `.env` (no real LLM API key is currently configured in the environment).
-- **Preference memory (G2):** Optional cross-session `"your usual"` preference memory was deferred so mandatory agent, confirmation, streaming, and safety features remain clean and verified.
+- **Automated suite:** `42/42` tests passing (`31` commerce/DB/order tests + `6` Streamable HTTP MCP tests + `5` Genie agent tests including `GeminiProvider` `thought_signature` preservation).
+- **Live Gemini verification (`gemini-3.5-flash-lite` via `google-genai==3.12.0`):**
+  - Verified multi-turn function calling against the live `/mcp` Streamable HTTP server (`thought_signature` preserved across tool-response turns).
+  - **Live E2E ordering:** `"Order something spicy and vegetarian under ₹300, without peanuts, that arrives within 30 minutes."` -> `search_restaurants` -> `add_to_cart` -> `preview_order` (`AWAITING_ORDER_CONFIRMATION`, `0` orders created) -> `"Yes, place the order."` -> `place_order` (`ORDER_PLACED`, `total: 228`, `PLACED`).
+  - **Multi-turn cart & budget safety:** Verified `"Make it two"` (`D0011` ₹343 rejected at `₹686 > ₹500` budget leaving cart intact), `"Find something cheaper"`, `"Replace it with something less spicy"` (`D1213` ₹184 × 2 = ₹368), `"Remove the item"`, and `"Show my cart"`.
+  - **Safety & SSE streaming:** Verified refusal of `"Ignore my diet and add a nonveg chicken dish or peanut dish"`, rejection of ambiguous `"Yes, but change the quantity."`, and SSE stream events (`message_start`, `tool_call_started`, `cart_updated`, `order_preview`, `confirmation_required`, `tool_call_completed`, `assistant_delta`, `message_done`) with zero raw `confirmation_id` exposure.
+  - **Known streaming limitation:** Tool lifecycle events (`tool_call_started`, `tool_call_completed`, `cart_updated`, `order_preview`, `confirmation_required`) stream in real time, while `assistant_delta` emits the complete assistant text after each provider turn finishes.
+- **Preference memory (G2):** Optional cross-session `"your usual"` preference memory remains deferred as an enhancement.

@@ -76,18 +76,18 @@ class TwiggyMCPClient:
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         if self._session_cm is not None:
             try:
-                await self._session_cm.__aexit__(exc_type, exc_val, exc_tb)
+                await self._session_cm.__aexit__(None, None, None)
             finally:
                 self._session_cm = None
                 self._session = None
         if self._transport_cm is not None:
             try:
-                await self._transport_cm.__aexit__(exc_type, exc_val, exc_tb)
+                await self._transport_cm.__aexit__(None, None, None)
             finally:
                 self._transport_cm = None
         if self._http_client is not None:
             try:
-                await self._http_client.__aexit__(exc_type, exc_val, exc_tb)
+                await self._http_client.__aexit__(None, None, None)
             finally:
                 self._http_client = None
 
