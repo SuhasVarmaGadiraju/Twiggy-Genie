@@ -330,18 +330,9 @@ class GenieAgentTests(unittest.TestCase):
         self.assertEqual(d2["cart"]["items"][0]["quantity"], 2)
         self.assertEqual(d2["state"]["workflow_state"], "AWAITING_ORDER_CONFIRMATION")
 
-        # Turn 3: Explicit confirmation places the order using backend-stored token
-        app.state.llm_provider_override = ScriptedLLMProvider(
-            [
-                LLMResponse(
-                    text="",
-                    tool_calls=[
-                        LLMToolCall(id="c8", name="place_order", arguments={"confirmation_id": "ignored"}),
-                    ],
-                ),
-                LLMResponse(text="Your order has been placed!"),
-            ]
-        )
+        # Turn 3: Explicit confirmation places the order deterministically using ONLY
+        # the original backend-stored confirmation_id (no clear_cart/add_to_cart/preview_order).
+        app.state.llm_provider_override = ScriptedLLMProvider([])
         r3 = httpx.post(
             f"{self._base_url}/api/chat/conversations/{conv_id}/messages",
             headers={"Authorization": f"Bearer {tok_a}"},
@@ -353,6 +344,8 @@ class GenieAgentTests(unittest.TestCase):
         self.assertEqual(d3["state"]["workflow_state"], "ORDER_PLACED")
         self.assertIsNotNone(d3["order"])
         self.assertEqual(d3["order"]["status"], "PLACED")
+        self.assertEqual(d3["metrics"]["tool_names"], ["place_order"])
+        self.assertEqual(d3["metrics"]["llm_requests"], 0)
 
     def test_high_value_two_stage_confirmation_and_streaming_sse(self) -> None:
         tok = self._eval_token(diet="veg", city="Bengaluru", budget=5000)
@@ -407,15 +400,7 @@ class GenieAgentTests(unittest.TestCase):
         self.assertNotIn("confirmation_id", body)
 
         # Turn 2: First confirmation triggers HIGH_VALUE_CONFIRMATION_REQUIRED
-        app.state.llm_provider_override = ScriptedLLMProvider(
-            [
-                LLMResponse(
-                    text="",
-                    tool_calls=[LLMToolCall(id="s3", name="place_order", arguments={})],
-                ),
-                LLMResponse(text="This order exceeds INR 2,000. Please confirm a second time."),
-            ]
-        )
+        app.state.llm_provider_override = ScriptedLLMProvider([])
         r2 = httpx.post(
             f"{self._base_url}/api/chat/conversations/{conv_id}/messages",
             headers={"Authorization": f"Bearer {tok}"},
@@ -427,17 +412,10 @@ class GenieAgentTests(unittest.TestCase):
         self.assertEqual(d2["state"]["workflow_state"], "AWAITING_HIGH_VALUE_CONFIRMATION")
         self.assertTrue(d2["state"]["has_pending_high_value_challenge"])
         self.assertIsNone(d2["order"])
+        self.assertEqual(d2["metrics"]["tool_names"], ["place_order"])
 
         # Turn 3: Second confirmation completes high-value order
-        app.state.llm_provider_override = ScriptedLLMProvider(
-            [
-                LLMResponse(
-                    text="",
-                    tool_calls=[LLMToolCall(id="s4", name="place_order", arguments={})],
-                ),
-                LLMResponse(text="High-value order placed!"),
-            ]
-        )
+        app.state.llm_provider_override = ScriptedLLMProvider([])
         r3 = httpx.post(
             f"{self._base_url}/api/chat/conversations/{conv_id}/messages",
             headers={"Authorization": f"Bearer {tok}"},
@@ -448,6 +426,7 @@ class GenieAgentTests(unittest.TestCase):
         d3 = r3.json()
         self.assertEqual(d3["state"]["workflow_state"], "ORDER_PLACED")
         self.assertIsNotNone(d3["order"])
+        self.assertEqual(d3["metrics"]["tool_names"], ["place_order"])
 
     def test_unknown_tool_loop_limit_and_provider_failures(self) -> None:
         tok = self._eval_token(diet="veg", city="Bengaluru", budget=500)
@@ -489,6 +468,104 @@ class GenieAgentTests(unittest.TestCase):
             )
             self.assertEqual(err_res.status_code, status_code)
             self.assertEqual(err_res.json()["detail"]["code"], code)
+
+    def test_confirmation_binding_and_cart_substitution_safety(self) -> None:
+        tok = self._eval_token(diet="veg", city="Bengaluru", budget=1000)
+        with SessionLocal() as db:
+            dish = (
+                db.query(Dish)
+                .join(Restaurant)
+                .filter(
+                    Restaurant.is_open.is_(True),
+                    Restaurant.city == "Bengaluru",
+                    Dish.veg_type == "veg",
+                    Dish.price <= 350,
+                )
+                .order_by(Dish.id)
+                .first()
+            )
+            self.assertIsNotNone(dish)
+
+        conv_id = self._create_conv(tok)
+
+        # 1. Add item and attempt silent clear_cart during a replacement request -> blocked!
+        app.state.llm_provider_override = ScriptedLLMProvider(
+            [
+                LLMResponse(
+                    text="",
+                    tool_calls=[
+                        LLMToolCall(id="x1", name="add_to_cart", arguments={"dish_id": dish.id, "quantity": 1}),
+                    ],
+                ),
+                LLMResponse(text="Added item to cart."),
+            ]
+        )
+        r_add = httpx.post(
+            f"{self._base_url}/api/chat/conversations/{conv_id}/messages",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={"message": f"Add {dish.name}"},
+            timeout=15.0,
+        )
+        self.assertEqual(r_add.status_code, 200)
+        self.assertEqual(len(r_add.json()["cart"]["items"]), 1)
+
+        app.state.llm_provider_override = ScriptedLLMProvider(
+            [
+                LLMResponse(
+                    text="",
+                    tool_calls=[LLMToolCall(id="x2", name="clear_cart", arguments={})],
+                ),
+                LLMResponse(text="Would you like to switch restaurants?"),
+            ]
+        )
+        r_swap = httpx.post(
+            f"{self._base_url}/api/chat/conversations/{conv_id}/messages",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={"message": "Replace it with something less spicy."},
+            timeout=15.0,
+        )
+        self.assertEqual(r_swap.status_code, 200)
+        self.assertIn(
+            "CART_SWITCH_CONFIRMATION_REQUIRED",
+            r_swap.json()["metrics"]["error_categories"],
+        )
+
+        # 2. Preview order, then expire the confirmation -> explicit "Yes" must NOT place or re-preview!
+        app.state.llm_provider_override = ScriptedLLMProvider(
+            [
+                LLMResponse(
+                    text="",
+                    tool_calls=[LLMToolCall(id="x3", name="preview_order", arguments={})],
+                ),
+                LLMResponse(text="Preview ready."),
+            ]
+        )
+        r_prev = httpx.post(
+            f"{self._base_url}/api/chat/conversations/{conv_id}/messages",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={"message": "Preview my order"},
+            timeout=15.0,
+        )
+        self.assertEqual(r_prev.status_code, 200)
+        self.assertEqual(r_prev.json()["state"]["workflow_state"], "AWAITING_ORDER_CONFIRMATION")
+
+        with SessionLocal() as db:
+            st = db.get(ConversationState, uuid.UUID(conv_id))
+            st.pending_confirmation_expires_at = datetime.now(timezone.utc) - timedelta(seconds=10)
+            db.commit()
+
+        app.state.llm_provider_override = ScriptedLLMProvider([])
+        r_exp = httpx.post(
+            f"{self._base_url}/api/chat/conversations/{conv_id}/messages",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={"message": "Yes"},
+            timeout=15.0,
+        )
+        self.assertEqual(r_exp.status_code, 200)
+        d_exp = r_exp.json()
+        self.assertIsNone(d_exp["order"])
+        self.assertEqual(d_exp["state"]["workflow_state"], "CART_READY")
+        self.assertIn("CONFIRMATION_REQUIRED_BLOCKED", d_exp["metrics"]["error_categories"])
 
 
 if __name__ == "__main__":

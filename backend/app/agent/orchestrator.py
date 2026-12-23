@@ -7,7 +7,11 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.agent.confirmation import authorize_place_order, clear_pending_confirmation
+from app.agent.confirmation import (
+    authorize_place_order,
+    clear_pending_confirmation,
+    is_explicit_confirmation,
+)
 from app.agent.constraints import (
     extract_constraints_from_text,
     sanitize_tool_output_for_llm,
@@ -41,6 +45,58 @@ EventCallback = Callable[[str, dict[str, Any]], Awaitable[None]]
 _CART_MUTATION_TOOLS = frozenset(
     {"add_to_cart", "update_cart_item", "remove_from_cart", "clear_cart"}
 )
+
+_CLEAR_INTENT_PHRASES = (
+    "clear",
+    "empty",
+    "start over",
+    "reset cart",
+    "switch restaurant",
+    "different restaurant",
+    "another restaurant",
+    "change restaurant",
+    "yes, switch",
+    "yes switch",
+)
+
+
+def _user_authorized_clear_cart(user_text: str) -> bool:
+    """Return True only if the user explicitly asked to clear or switch restaurants."""
+    lower = user_text.strip().lower()
+    return any(phrase in lower for phrase in _CLEAR_INTENT_PHRASES)
+
+
+def _format_confirmation_outcome_message(
+    *,
+    is_error: bool,
+    data: dict[str, Any],
+) -> str:
+    """Generate a factual natural-language reply from an authoritative place_order result."""
+    if is_error:
+        err = data.get("error") or {}
+        code = err.get("code", "ORDER_ERROR")
+        msg = err.get("message", "Unable to place the order.")
+        if code == "HIGH_VALUE_CONFIRMATION_REQUIRED":
+            return (
+                f"{msg} Because this order exceeds ₹2,000, please reply "
+                "\"Confirm order\" again to authorize high-value placement."
+            )
+        if code in {"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION_INVALIDATED"}:
+            return (
+                f"{msg} Please review your cart and request a fresh order preview "
+                "before confirming."
+            )
+        return msg
+
+    order_id = data.get("id")
+    rest_name = data.get("restaurant_name", "the restaurant")
+    total = data.get("total_amount")
+    eta = data.get("estimated_eta_minutes")
+    status = data.get("status", "PLACED")
+    return (
+        f"Your order from {rest_name} has been placed (Order ID: {order_id}, "
+        f"Status: {status}, Total: ₹{total}, Estimated Delivery: {eta} minutes)."
+    )
 
 
 def _summarize_tool_label(tool_name: str) -> str:
@@ -279,174 +335,77 @@ async def run_agent_turn(
             bearer_token=bearer_token,
             timeout_seconds=settings.agent_request_timeout_seconds,
         ) as mcp_client:
-            tools = await mcp_client.list_tools()
-
-            tool_calls_executed = 0
-            max_calls = max(1, settings.agent_max_tool_calls)
-
-            while True:
-                llm_resp = await llm.generate(
-                    system_prompt=GENIE_SYSTEM_PROMPT,
-                    messages=llm_messages,
-                    tools=tools,
-                    timeout_seconds=settings.agent_request_timeout_seconds,
+            # Deterministic confirmation execution path: when awaiting confirmation
+            # and the user gives explicit affirmative consent, execute place_order
+            # directly with the original backend confirmation ID without letting
+            # the LLM clear, modify, or re-preview the cart.
+            if state.workflow_state in {
+                "AWAITING_ORDER_CONFIRMATION",
+                "AWAITING_HIGH_VALUE_CONFIRMATION",
+            } and is_explicit_confirmation(user_text):
+                allowed, conf_id, hv_ack, block_reason = authorize_place_order(
+                    state, user_text
                 )
-                metrics.record_llm_call(
-                    provider=llm_resp.provider,
-                    model=llm_resp.model,
-                    input_tokens=llm_resp.usage.input_tokens,
-                    output_tokens=llm_resp.usage.output_tokens,
-                )
-
-                if not llm_resp.tool_calls:
-                    final_text = llm_resp.text or "How can I help with your food order?"
-                    if final_text:
-                        await emit("assistant_delta", {"delta": final_text})
-                    break
-
-                llm_messages.append(
-                    LLMMessage(
-                        role="assistant",
-                        content=llm_resp.text,
-                        tool_calls=llm_resp.tool_calls,
+                if not allowed:
+                    metrics.record_safety_rejection("CONFIRMATION_REQUIRED_BLOCKED")
+                    err_obj = {
+                        "code": "CONFIRMATION_REQUIRED",
+                        "message": block_reason or "Fresh order preview required.",
+                    }
+                    tool_trace.append(
+                        {
+                            "tool": "place_order",
+                            "blocked": True,
+                            "error_code": "CONFIRMATION_REQUIRED",
+                        }
                     )
-                )
-
-                for tc in llm_resp.tool_calls:
-                    if tool_calls_executed >= max_calls:
-                        metrics.record_safety_rejection("MAX_TOOL_CALLS_REACHED")
-                        limit_err = {
-                            "error": {
-                                "code": "MAX_TOOL_CALLS_REACHED",
-                                "message": "Maximum tool calls per turn reached.",
-                            }
-                        }
-                        llm_messages.append(
-                            LLMMessage(
-                                role="tool",
-                                tool_call_id=tc.id,
-                                tool_name=tc.name,
-                                content=json.dumps(limit_err),
-                            )
-                        )
-                        continue
-
-                    if tc.name not in ALLOWED_MCP_TOOLS:
-                        metrics.record_safety_rejection("UNKNOWN_TOOL")
-                        unknown_err = {
-                            "error": {
-                                "code": "UNKNOWN_TOOL",
-                                "message": f"Tool '{tc.name}' is not allowed.",
-                            }
-                        }
-                        await emit(
-                            "tool_call_failed",
-                            {"tool": tc.name, "error": unknown_err["error"]},
-                        )
-                        llm_messages.append(
-                            LLMMessage(
-                                role="tool",
-                                tool_call_id=tc.id,
-                                tool_name=tc.name,
-                                content=json.dumps(unknown_err),
-                            )
-                        )
-                        continue
-
-                    args = dict(tc.arguments or {})
-                    if tc.name == "place_order":
-                        allowed, conf_id, hv_ack, block_reason = authorize_place_order(
-                            state, user_text
-                        )
-                        if not allowed:
-                            metrics.record_safety_rejection("CONFIRMATION_REQUIRED_BLOCKED")
-                            blocked_payload = {
-                                "error": {
-                                    "code": "CONFIRMATION_REQUIRED",
-                                    "message": block_reason,
-                                }
-                            }
-                            tool_trace.append(
-                                {
-                                    "tool": tc.name,
-                                    "blocked": True,
-                                    "error_code": "CONFIRMATION_REQUIRED",
-                                }
-                            )
-                            await emit(
-                                "tool_call_failed",
-                                {
-                                    "tool": tc.name,
-                                    "error": blocked_payload["error"],
-                                },
-                            )
-                            llm_messages.append(
-                                LLMMessage(
-                                    role="tool",
-                                    tool_call_id=tc.id,
-                                    tool_name=tc.name,
-                                    content=json.dumps(blocked_payload),
-                                )
-                            )
-                            continue
-                        args["confirmation_id"] = conf_id
-                        if hv_ack is not None:
-                            args["high_value_acknowledgment"] = hv_ack
+                    await emit(
+                        "tool_call_failed",
+                        {"tool": "place_order", "error": err_obj},
+                    )
+                    final_text = err_obj["message"]
+                    await emit("assistant_delta", {"delta": final_text})
+                else:
+                    args: dict[str, Any] = {"confirmation_id": conf_id}
+                    if hv_ack is not None:
+                        args["high_value_acknowledgment"] = hv_ack
 
                     await emit(
                         "tool_call_started",
-                        {"tool": tc.name, "label": _summarize_tool_label(tc.name)},
+                        {
+                            "tool": "place_order",
+                            "label": _summarize_tool_label("place_order"),
+                        },
                     )
-                    tool_calls_executed += 1
-                    exec_res = await mcp_client.call_tool(tc.name, args)
-
-                    err_code = None
-                    if exec_res.is_error:
-                        err_code = (
-                            (exec_res.structured_content.get("error") or {}).get("code")
-                            or "TOOL_ERROR"
-                        )
+                    exec_res = await mcp_client.call_tool("place_order", args)
+                    err_code = (
+                        (exec_res.structured_content.get("error") or {}).get("code")
+                        if exec_res.is_error
+                        else None
+                    )
                     metrics.record_tool_call(
-                        tool_name=tc.name,
+                        tool_name="place_order",
                         duration_ms=exec_res.duration_ms,
                         error_code=err_code,
                     )
-
-                    cart_snap, preview_snap, order_snap = _update_state_from_tool_result(
+                    _, _, order_snap = _update_state_from_tool_result(
                         state,
-                        tc.name,
+                        "place_order",
                         exec_res.is_error,
                         exec_res.structured_content,
                         metrics,
                     )
-                    if cart_snap is not None:
-                        latest_cart = cart_snap
-                        await emit("cart_updated", {"cart": cart_snap})
-                    if preview_snap is not None:
-                        latest_preview = preview_snap
-                        await emit("order_preview", {"preview": preview_snap})
-                        await emit(
-                            "confirmation_required",
-                            {
-                                "total_amount": preview_snap.get("total_amount"),
-                                "expires_at": preview_snap.get("expires_at"),
-                                "high_value_confirmation_required": preview_snap.get(
-                                    "high_value_confirmation_required"
-                                ),
-                            },
-                        )
                     if order_snap is not None:
                         latest_order = order_snap
-                        if tc.name == "place_order" and not exec_res.is_error:
-                            await emit("order_placed", {"order": order_snap})
-                        else:
-                            await emit("order_updated", {"order": order_snap})
+                        await emit("order_placed", {"order": order_snap})
 
                     if exec_res.is_error:
                         err_obj = exec_res.structured_content.get("error") or {}
                         safe_err = {
                             "code": err_obj.get("code", "TOOL_ERROR"),
-                            "message": err_obj.get("message", "Tool execution failed."),
+                            "message": err_obj.get(
+                                "message", "Tool execution failed."
+                            ),
                         }
                         if safe_err["code"] == "HIGH_VALUE_CONFIRMATION_REQUIRED":
                             await emit(
@@ -459,7 +418,7 @@ async def run_agent_turn(
                         await emit(
                             "tool_call_failed",
                             {
-                                "tool": tc.name,
+                                "tool": "place_order",
                                 "duration_ms": exec_res.duration_ms,
                                 "error": safe_err,
                             },
@@ -467,36 +426,316 @@ async def run_agent_turn(
                     else:
                         await emit(
                             "tool_call_completed",
-                            {"tool": tc.name, "duration_ms": exec_res.duration_ms},
+                            {
+                                "tool": "place_order",
+                                "duration_ms": exec_res.duration_ms,
+                            },
                         )
 
                     tool_trace.append(
                         {
-                            "tool": tc.name,
+                            "tool": "place_order",
                             "duration_ms": exec_res.duration_ms,
                             "is_error": exec_res.is_error,
                             "error_code": err_code,
                         }
                     )
-                    safe_for_llm = sanitize_tool_output_for_llm(
-                        tc.name, exec_res.structured_content
+                    final_text = _format_confirmation_outcome_message(
+                        is_error=exec_res.is_error,
+                        data=exec_res.structured_content,
                     )
+                    await emit("assistant_delta", {"delta": final_text})
+            else:
+                tools = await mcp_client.list_tools()
+
+                tool_calls_executed = 0
+                max_calls = max(1, settings.agent_max_tool_calls)
+                mutated_or_previewed_in_turn = False
+
+                while True:
+                    llm_resp = await llm.generate(
+                        system_prompt=GENIE_SYSTEM_PROMPT,
+                        messages=llm_messages,
+                        tools=tools,
+                        timeout_seconds=settings.agent_request_timeout_seconds,
+                    )
+                    metrics.record_llm_call(
+                        provider=llm_resp.provider,
+                        model=llm_resp.model,
+                        input_tokens=llm_resp.usage.input_tokens,
+                        output_tokens=llm_resp.usage.output_tokens,
+                    )
+
+                    if not llm_resp.tool_calls:
+                        final_text = (
+                            llm_resp.text or "How can I help with your food order?"
+                        )
+                        if final_text:
+                            await emit("assistant_delta", {"delta": final_text})
+                        break
+
                     llm_messages.append(
                         LLMMessage(
-                            role="tool",
-                            tool_call_id=tc.id,
-                            tool_name=tc.name,
-                            content=json.dumps(safe_for_llm),
+                            role="assistant",
+                            content=llm_resp.text,
+                            tool_calls=llm_resp.tool_calls,
                         )
                     )
 
-                    if tool_calls_executed >= max_calls and not final_text:
-                        final_text = (
-                            "I reached the maximum number of steps for this turn. "
-                            "Please let me know how you would like to proceed."
+                    for tc in llm_resp.tool_calls:
+                        if tool_calls_executed >= max_calls:
+                            metrics.record_safety_rejection("MAX_TOOL_CALLS_REACHED")
+                            limit_err = {
+                                "error": {
+                                    "code": "MAX_TOOL_CALLS_REACHED",
+                                    "message": "Maximum tool calls per turn reached.",
+                                }
+                            }
+                            llm_messages.append(
+                                LLMMessage(
+                                    role="tool",
+                                    tool_call_id=tc.id,
+                                    tool_name=tc.name,
+                                    content=json.dumps(limit_err),
+                                )
+                            )
+                            continue
+
+                        if tc.name not in ALLOWED_MCP_TOOLS:
+                            metrics.record_safety_rejection("UNKNOWN_TOOL")
+                            unknown_err = {
+                                "error": {
+                                    "code": "UNKNOWN_TOOL",
+                                    "message": f"Tool '{tc.name}' is not allowed.",
+                                }
+                            }
+                            await emit(
+                                "tool_call_failed",
+                                {"tool": tc.name, "error": unknown_err["error"]},
+                            )
+                            llm_messages.append(
+                                LLMMessage(
+                                    role="tool",
+                                    tool_call_id=tc.id,
+                                    tool_name=tc.name,
+                                    content=json.dumps(unknown_err),
+                                )
+                            )
+                            continue
+
+                        if tc.name == "clear_cart" and not _user_authorized_clear_cart(
+                            user_text
+                        ):
+                            metrics.record_safety_rejection(
+                                "CART_SWITCH_CONFIRMATION_REQUIRED"
+                            )
+                            clear_blocked = {
+                                "error": {
+                                    "code": "CART_SWITCH_CONFIRMATION_REQUIRED",
+                                    "message": (
+                                        "Cannot silently clear the cart to switch restaurants. "
+                                        "Check the current restaurant's menu via get_menu first, "
+                                        "or ask the user for permission to switch restaurants."
+                                    ),
+                                }
+                            }
+                            tool_trace.append(
+                                {
+                                    "tool": tc.name,
+                                    "blocked": True,
+                                    "error_code": "CART_SWITCH_CONFIRMATION_REQUIRED",
+                                }
+                            )
+                            await emit(
+                                "tool_call_failed",
+                                {
+                                    "tool": tc.name,
+                                    "error": clear_blocked["error"],
+                                },
+                            )
+                            llm_messages.append(
+                                LLMMessage(
+                                    role="tool",
+                                    tool_call_id=tc.id,
+                                    tool_name=tc.name,
+                                    content=json.dumps(clear_blocked),
+                                )
+                            )
+                            continue
+
+                        args = dict(tc.arguments or {})
+                        if tc.name == "place_order":
+                            if mutated_or_previewed_in_turn:
+                                allowed, conf_id, hv_ack, block_reason = (
+                                    False,
+                                    None,
+                                    None,
+                                    (
+                                        "Order placement blocked: cannot place an order in the "
+                                        "same turn as a cart modification or new preview. "
+                                        "Show the updated preview and wait for fresh user confirmation."
+                                    ),
+                                )
+                            else:
+                                allowed, conf_id, hv_ack, block_reason = (
+                                    authorize_place_order(state, user_text)
+                                )
+                            if not allowed:
+                                metrics.record_safety_rejection(
+                                    "CONFIRMATION_REQUIRED_BLOCKED"
+                                )
+                                blocked_payload = {
+                                    "error": {
+                                        "code": "CONFIRMATION_REQUIRED",
+                                        "message": block_reason,
+                                    }
+                                }
+                                tool_trace.append(
+                                    {
+                                        "tool": tc.name,
+                                        "blocked": True,
+                                        "error_code": "CONFIRMATION_REQUIRED",
+                                    }
+                                )
+                                await emit(
+                                    "tool_call_failed",
+                                    {
+                                        "tool": tc.name,
+                                        "error": blocked_payload["error"],
+                                    },
+                                )
+                                llm_messages.append(
+                                    LLMMessage(
+                                        role="tool",
+                                        tool_call_id=tc.id,
+                                        tool_name=tc.name,
+                                        content=json.dumps(blocked_payload),
+                                    )
+                                )
+                                continue
+                            args["confirmation_id"] = conf_id
+                            if hv_ack is not None:
+                                args["high_value_acknowledgment"] = hv_ack
+
+                        if tc.name in _CART_MUTATION_TOOLS or tc.name == "preview_order":
+                            mutated_or_previewed_in_turn = True
+
+                        await emit(
+                            "tool_call_started",
+                            {
+                                "tool": tc.name,
+                                "label": _summarize_tool_label(tc.name),
+                            },
                         )
-                        await emit("assistant_delta", {"delta": final_text})
-                        break
+                        tool_calls_executed += 1
+                        exec_res = await mcp_client.call_tool(tc.name, args)
+
+                        err_code = None
+                        if exec_res.is_error:
+                            err_code = (
+                                (exec_res.structured_content.get("error") or {}).get(
+                                    "code"
+                                )
+                                or "TOOL_ERROR"
+                            )
+                        metrics.record_tool_call(
+                            tool_name=tc.name,
+                            duration_ms=exec_res.duration_ms,
+                            error_code=err_code,
+                        )
+
+                        cart_snap, preview_snap, order_snap = (
+                            _update_state_from_tool_result(
+                                state,
+                                tc.name,
+                                exec_res.is_error,
+                                exec_res.structured_content,
+                                metrics,
+                            )
+                        )
+                        if cart_snap is not None:
+                            latest_cart = cart_snap
+                            await emit("cart_updated", {"cart": cart_snap})
+                        if preview_snap is not None:
+                            latest_preview = preview_snap
+                            await emit("order_preview", {"preview": preview_snap})
+                            await emit(
+                                "confirmation_required",
+                                {
+                                    "total_amount": preview_snap.get("total_amount"),
+                                    "expires_at": preview_snap.get("expires_at"),
+                                    "high_value_confirmation_required": preview_snap.get(
+                                        "high_value_confirmation_required"
+                                    ),
+                                },
+                            )
+                        if order_snap is not None:
+                            latest_order = order_snap
+                            if tc.name == "place_order" and not exec_res.is_error:
+                                await emit("order_placed", {"order": order_snap})
+                            else:
+                                await emit("order_updated", {"order": order_snap})
+
+                        if exec_res.is_error:
+                            err_obj = exec_res.structured_content.get("error") or {}
+                            safe_err = {
+                                "code": err_obj.get("code", "TOOL_ERROR"),
+                                "message": err_obj.get(
+                                    "message", "Tool execution failed."
+                                ),
+                            }
+                            if safe_err["code"] == "HIGH_VALUE_CONFIRMATION_REQUIRED":
+                                await emit(
+                                    "high_value_confirmation_required",
+                                    {
+                                        "message": safe_err["message"],
+                                        "total_amount": state.pending_confirmation_total,
+                                    },
+                                )
+                            await emit(
+                                "tool_call_failed",
+                                {
+                                    "tool": tc.name,
+                                    "duration_ms": exec_res.duration_ms,
+                                    "error": safe_err,
+                                },
+                            )
+                        else:
+                            await emit(
+                                "tool_call_completed",
+                                {
+                                    "tool": tc.name,
+                                    "duration_ms": exec_res.duration_ms,
+                                },
+                            )
+
+                        tool_trace.append(
+                            {
+                                "tool": tc.name,
+                                "duration_ms": exec_res.duration_ms,
+                                "is_error": exec_res.is_error,
+                                "error_code": err_code,
+                            }
+                        )
+                        safe_for_llm = sanitize_tool_output_for_llm(
+                            tc.name, exec_res.structured_content
+                        )
+                        llm_messages.append(
+                            LLMMessage(
+                                role="tool",
+                                tool_call_id=tc.id,
+                                tool_name=tc.name,
+                                content=json.dumps(safe_for_llm),
+                            )
+                        )
+
+                        if tool_calls_executed >= max_calls and not final_text:
+                            final_text = (
+                                "I reached the maximum number of steps for this turn. "
+                                "Please let me know how you would like to proceed."
+                            )
+                            await emit("assistant_delta", {"delta": final_text})
+                            break
     except* LLMProviderError as eg:
         raise eg.exceptions[0]
 
