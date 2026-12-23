@@ -14,6 +14,7 @@ from app.api.routes.profile import router as profile_router
 from app.core.config import get_settings
 from app.core.exceptions import CommerceError
 from app.db.session import SessionLocal
+from app.mcp import mcp_http_app
 from app.services.order_simulator import reconcile_active_orders
 
 settings = get_settings()
@@ -38,7 +39,8 @@ async def _order_simulator_loop() -> None:
 async def lifespan(_app: FastAPI):
     task = asyncio.create_task(_order_simulator_loop())
     try:
-        yield
+        async with mcp_http_app.router.lifespan_context(mcp_http_app):
+            yield
     finally:
         task.cancel()
         try:
@@ -94,3 +96,8 @@ def health_check() -> dict[str, str]:
         "service": settings.app_name,
         "environment": settings.app_env,
     }
+
+
+# Mount the Streamable HTTP MCP app at "/" so its internal "/mcp" route
+# serves directly on /mcp without /mcp/mcp nesting or trailing-slash redirects.
+app.mount("/", mcp_http_app)

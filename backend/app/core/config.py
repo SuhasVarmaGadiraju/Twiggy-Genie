@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     high_value_order_threshold: int = 2000
     order_sim_step_seconds: int = 5
 
+    mcp_allowed_hosts: str = "127.0.0.1:*,localhost:*,[::1]:*"
+    mcp_allowed_origins: str = "http://127.0.0.1:*,http://localhost:*,http://[::1]:*"
+    mcp_server_url: str = "http://127.0.0.1:8000/mcp"
+
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
         env_file_encoding="utf-8",
@@ -56,6 +60,28 @@ class Settings(BaseSettings):
             for origin in self.cors_origins.split(",")
             if origin.strip()
         ]
+
+    @property
+    def mcp_allowed_host_list(self) -> list[str]:
+        """Parse comma-separated allowed Host headers for MCP DNS rebinding protection."""
+        return [
+            host.strip()
+            for host in self.mcp_allowed_hosts.split(",")
+            if host.strip()
+        ]
+
+    @property
+    def mcp_allowed_origin_list(self) -> list[str]:
+        """Parse comma-separated allowed Origin headers for MCP Streamable HTTP."""
+        origins = [
+            origin.strip()
+            for origin in self.mcp_allowed_origins.split(",")
+            if origin.strip()
+        ]
+        for cors_origin in self.cors_origin_list:
+            if cors_origin not in origins:
+                origins.append(cors_origin)
+        return origins
 
 
 @lru_cache

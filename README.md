@@ -4,8 +4,8 @@ Full-stack AI-assisted food discovery and ordering platform built on the Twiggy 
 
 ## Current Project Status
 
-- **Completed (Phases 1–6):** Dataset analysis, monorepo setup, PostgreSQL + Alembic schema (`0001`–`0005`), idempotent seeding (120 restaurants, 3,000 dishes), JWT/Argon2id authentication & profiles, `POST /api/eval/token`, restaurant/menu discovery, ETA & availability services, deterministic dietary/allergen/budget guardrails, persistent versioned carts, secure order preview & confirmation, high-value (> ₹2,000) two-stage confirmation, transactional order placement, restart-safe order status simulator, tracking, and cancellation.
-- **Pending Future Phases (Phases 7+):** Authenticated Streamable HTTP MCP server, Genie AI agent, full customer/agent frontend UI, end-to-end `evals/` harness against the 40 intents, and production deployment.
+- **Completed (Phases 1–7):** Dataset analysis, monorepo setup, PostgreSQL + Alembic schema (`0001`–`0005`), idempotent seeding (120 restaurants, 3,000 dishes), JWT/Argon2id authentication & profiles, `POST /api/eval/token`, restaurant/menu discovery, ETA & availability services, deterministic dietary/allergen/budget guardrails, persistent versioned carts, secure order preview & confirmation, high-value (> ₹2,000) two-stage confirmation, transactional order placement, restart-safe order status simulator, tracking, cancellation, and authenticated Streamable HTTP MCP server (`/mcp`).
+- **Pending Future Phases (Phases 8+):** Genie AI agent, full customer/agent frontend UI, end-to-end `evals/` harness against the 40 intents, and production deployment.
 
 ## Repository Structure
 
@@ -17,11 +17,12 @@ Full-stack AI-assisted food discovery and ordering platform built on the Twiggy 
 │   │   ├── api/          # Auth, profile, eval, catalog, cart, and order routers
 │   │   ├── core/         # Settings, constants, allergen normalization, JWT/Argon2 security, errors
 │   │   ├── db/           # SQLAlchemy engine, session, and idempotent seed script
+│   │   ├── mcp/          # Authenticated Streamable HTTP MCP server (/mcp) & typed tools
 │   │   ├── models/       # Restaurant, Dish, User, UserProfile, Cart, Order models
 │   │   ├── schemas/      # Pydantic request/response contracts
 │   │   ├── services/     # Reusable catalog, cart, ETA, availability, guardrails, order & simulator services
-│   │   └── main.py       # FastAPI application, CORS, error handler, and simulator lifespan
-│   ├── tests/            # 31 isolated backend unit & integration tests
+│   │   └── main.py       # FastAPI application, CORS, error handler, MCP mount, and simulator lifespan
+│   ├── tests/            # 37 isolated backend & MCP Streamable HTTP integration tests
 │   └── requirements.txt
 ├── frontend/             # React + Vite + Tailwind CSS + ESLint baseline shell
 │   ├── src/
@@ -33,7 +34,8 @@ Full-stack AI-assisted food discovery and ordering platform built on the Twiggy 
 ├── docs/                 # Project documentation
 │   ├── DATASET_ANALYSIS.md
 │   ├── COMMERCE_AND_GUARDRAILS.md
-│   └── ORDERS_AND_CONFIRMATION.md
+│   ├── ORDERS_AND_CONFIRMATION.md
+│   └── MCP_SETUP.md
 ├── ARCHITECTURE.md       # System architecture and design decisions
 ├── .env.example          # Environment variable template
 └── .gitignore
