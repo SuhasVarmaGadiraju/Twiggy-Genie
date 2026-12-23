@@ -132,9 +132,12 @@ class CatalogAndGuardrailsTests(unittest.TestCase):
 
         # Even on R007, veg user cannot add a nonveg dish
         with SessionLocal() as session:
-            nonveg_r007 = session.query(Dish).filter_by(
-                restaurant_id="R007", veg_type="nonveg"
-            ).first()
+            nonveg_r007 = (
+                session.query(Dish)
+                .filter_by(restaurant_id="R007", veg_type="nonveg")
+                .order_by(Dish.id)
+                .first()
+            )
         if nonveg_r007 is not None:
             bad = self.client.post(
                 "/api/cart/items",
@@ -146,12 +149,31 @@ class CatalogAndGuardrailsTests(unittest.TestCase):
 
     def test_dietary_and_allergen_guardrails(self) -> None:
         with SessionLocal() as session:
-            veg_dish = session.query(Dish).filter_by(veg_type="veg", jain_friendly=False).first()
-            jain_dish = session.query(Dish).filter_by(veg_type="veg", jain_friendly=True).first()
-            egg_dish = session.query(Dish).filter_by(veg_type="egg").first()
-            nonveg_dish = session.query(Dish).filter_by(veg_type="nonveg").first()
-            peanut_dish = session.query(Dish).filter(Dish.allergens.any("peanut")).first()
-            empty_allergen_dish = session.query(Dish).filter(Dish.allergens == []).first()
+            def open_bengaluru_dish(*filters):
+                dish = (
+                    session.query(Dish)
+                    .join(Restaurant)
+                    .filter(
+                        Restaurant.is_open.is_(True),
+                        Restaurant.city == "Bengaluru",
+                        *filters,
+                    )
+                    .order_by(Dish.id)
+                    .first()
+                )
+                self.assertIsNotNone(dish)
+                return dish
+
+            veg_dish = open_bengaluru_dish(
+                Dish.veg_type == "veg", Dish.jain_friendly.is_(False)
+            )
+            jain_dish = open_bengaluru_dish(
+                Dish.veg_type == "veg", Dish.jain_friendly.is_(True)
+            )
+            egg_dish = open_bengaluru_dish(Dish.veg_type == "egg")
+            nonveg_dish = open_bengaluru_dish(Dish.veg_type == "nonveg")
+            peanut_dish = open_bengaluru_dish(Dish.allergens.any("peanut"))
+            empty_allergen_dish = open_bengaluru_dish(Dish.allergens == [])
 
         # Veg user: cannot add nonveg or egg
         veg_h = self._eval_headers(diet="veg")
