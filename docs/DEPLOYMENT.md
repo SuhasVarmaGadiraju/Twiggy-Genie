@@ -37,7 +37,7 @@ docker run --rm -p 8000:8000 \
   twiggy-genie:latest
 ```
 
-On container startup, [start_prod.py](file:///D:/Twiggy-genie/backend/scripts/start_prod.py) automatically:
+On container startup, [start_prod.py](../backend/scripts/start_prod.py) automatically:
 1. Validates `PRODUCTION_DATABASE_URL` (refuses `sqlite`, `localhost`, or `127.0.0.1` when `APP_ENV=production`).
 2. Runs `alembic upgrade head` (using `DIRECT_DATABASE_URL` if provided, else `PRODUCTION_DATABASE_URL`).
 3. Checks `restaurants` and `dishes` counts; runs idempotent `seed_database()` **only** if counts are not `(120, 3000)` (never deletes customer data on restart).
@@ -46,7 +46,7 @@ On container startup, [start_prod.py](file:///D:/Twiggy-genie/backend/scripts/st
 ## 3. Render Dashboard Configuration
 
 1. **Service Type:** Web Service
-2. **Runtime / Language:** Docker (uses root [Dockerfile](file:///D:/Twiggy-genie/Dockerfile))
+2. **Runtime / Language:** Docker (uses root [Dockerfile](../Dockerfile))
 3. **Branch:** `main`
 4. **Build Command / Start Command:** Handled by `Dockerfile` (`CMD ["python", "scripts/start_prod.py"]`)
 5. **Health Check Path:** `/api/health`

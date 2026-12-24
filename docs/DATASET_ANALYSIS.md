@@ -1,21 +1,21 @@
 # Twiggy Genie Dataset Analysis (v1)
 
-Analysis of the supplied dataset extracted from [1797832421911-twiggy_genie_v1.zip](file:///D:/Twiggy%20Genie/1797832421911-twiggy_genie_v1.zip) into `twiggy_genie_v1/`. All original dataset files were left unmodified.
+Analysis of the supplied dataset extracted from `1797832421911-twiggy_genie_v1.zip` into `twiggy_genie_v1/`. All original dataset files were left unmodified.
 
 ---
 
 ## 1. Dataset File Names & Formats
 
-All files reside in [twiggy_genie_v1/](file:///D:/Twiggy%20Genie/twiggy_genie_v1/):
+All files reside in [twiggy_genie_v1/](../twiggy_genie_v1/):
 
 | File | Format | Size (bytes) | Purpose |
 | :--- | :--- | ---: | :--- |
-| [README.md](file:///D:/Twiggy%20Genie/twiggy_genie_v1/README.md) | Markdown | 1,438 | Dataset overview, field list, and evaluation notes |
-| [restaurants.json](file:///D:/Twiggy%20Genie/twiggy_genie_v1/restaurants.json) | JSON (UTF-8 array) | 35,463 | 120 restaurant records |
-| [restaurants.csv](file:///D:/Twiggy%20Genie/twiggy_genie_v1/restaurants.csv) | CSV (UTF-8, CRLF) | 16,460 | Exact tabular mirror of `restaurants.json` |
-| [dishes.json](file:///D:/Twiggy%20Genie/twiggy_genie_v1/dishes.json) | JSON (UTF-8 array) | 720,446 | 3,000 dish records |
-| [dishes.csv](file:///D:/Twiggy%20Genie/twiggy_genie_v1/dishes.csv) | CSV (UTF-8, CRLF) | 191,365 | Exact tabular mirror of `dishes.json` |
-| [intents.json](file:///D:/Twiggy%20Genie/twiggy_genie_v1/intents.json) | JSON (UTF-8 array) | 8,788 | 40 sample user evaluation intents |
+| [README.md](../twiggy_genie_v1/README.md) | Markdown | 1,438 | Dataset overview, field list, and evaluation notes |
+| [restaurants.json](../twiggy_genie_v1/restaurants.json) | JSON (UTF-8 array) | 35,463 | 120 restaurant records |
+| [restaurants.csv](../twiggy_genie_v1/restaurants.csv) | CSV (UTF-8, CRLF) | 16,460 | Exact tabular mirror of `restaurants.json` |
+| [dishes.json](../twiggy_genie_v1/dishes.json) | JSON (UTF-8 array) | 720,446 | 3,000 dish records |
+| [dishes.csv](../twiggy_genie_v1/dishes.csv) | CSV (UTF-8, CRLF) | 191,365 | Exact tabular mirror of `dishes.json` |
+| [intents.json](../twiggy_genie_v1/intents.json) | JSON (UTF-8 array) | 8,788 | 40 sample user evaluation intents |
 
 - **JSON vs. CSV Parity:** Verified 0 value mismatches between `restaurants.json` and `restaurants.csv`, and 0 mismatches between `dishes.json` and `dishes.csv` (with `allergens` serialized as `;`-delimited strings in CSV).
 
@@ -36,7 +36,7 @@ All files reside in [twiggy_genie_v1/](file:///D:/Twiggy%20Genie/twiggy_genie_v1
 - **Foreign Key (`dishes.restaurant_id` → `restaurants.id`):**
   - 0 orphan dishes.
   - Strict 1:25 cardinality: every single one of the 120 restaurants has **exactly 25 dishes**.
-- **ID Preservation Requirement:** [README.md](file:///D:/Twiggy%20Genie/twiggy_genie_v1/README.md) explicitly states that automated tests reference these exact IDs (e.g., `get_menu` on `R001`, `add_to_cart` with `D0001`), so primary keys must be preserved as-is.
+- **ID Preservation Requirement:** [README.md](../twiggy_genie_v1/README.md) explicitly states that automated tests reference these exact IDs (e.g., `get_menu` on `R001`, `add_to_cart` with `D0001`), so primary keys must be preserved as-is.
 
 ---
 
@@ -131,7 +131,7 @@ City coordinate bounding boxes:
 
 ## 9. Structure of the 40 Evaluation Intents
 
-Each entry in [intents.json](file:///D:/Twiggy%20Genie/twiggy_genie_v1/intents.json) has:
+Each entry in [intents.json](../twiggy_genie_v1/intents.json) has:
 - `id`: integer `1` to `40`
 - `profile`: object with `diet` (`veg`: 22, `nonveg`: 12, `jain`: 6), `allergens` (array of 0–1 allergens), `city` (`Bengaluru`: 8, `Mumbai`: 7, `Delhi`: 7, `Chennai`: 6, `Pune`: 6, `Hyderabad`: 6), and optional `budget` (present only on intent `5`: `"budget": 400`).
 - `text`: user request string. There are **13 unique `text` templates** across the 40 intents (intents `7`–`40` cycle through 7 templates across the 6 cities).
@@ -225,7 +225,7 @@ CREATE INDEX idx_dishes_price ON dishes (price);
 
 ### Recommended Import Strategy
 
-1. **Source File:** Import from [restaurants.json](file:///D:/Twiggy%20Genie/twiggy_genie_v1/restaurants.json) and [dishes.json](file:///D:/Twiggy%20Genie/twiggy_genie_v1/dishes.json) (preserves native types `bool`, `int`, `float`, `list` without CSV string parsing).
+1. **Source File:** Import from [restaurants.json](../twiggy_genie_v1/restaurants.json) and [dishes.json](../twiggy_genie_v1/dishes.json) (preserves native types `bool`, `int`, `float`, `list` without CSV string parsing).
 2. **Idempotent Upsert:** Use `INSERT ... ON CONFLICT(id) DO UPDATE` (or skip if already seeded) inside a single transaction, inserting `restaurants` before `dishes` to satisfy the foreign key.
 3. **Validation Rules at Import:**
    - Allow `spice_level` `0..5` (not `1..5`).

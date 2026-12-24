@@ -5,7 +5,7 @@
 Twiggy Genie exposes an authenticated **Model Context Protocol (MCP)** server over the official **Streamable HTTP** transport using the official Python MCP SDK (`mcp==2.4.1`).
 
 - **Local MCP endpoint:** `http://127.0.0.1:8000/mcp`
-- **Production MCP endpoint format:** `https://<deployed-backend-domain>/mcp`
+- **Live Public MCP endpoint:** `https://twiggy-genie-p4sh.onrender.com/mcp`
 - **Transport mode:** Stateless Streamable HTTP (`stateless_http=True`, `streamable_http_path="/mcp"`), mounted directly on the FastAPI application at `/` so `/mcp` serves without `/mcp/mcp` nesting or trailing-slash redirects.
 
 ## 2. Server Architecture
@@ -51,7 +51,63 @@ Response:
 - User identity is resolved per request from the verified JWT `sub` claim via `contextvars` (`get_access_token()`), never from tool arguments or global mutable state.
 - Concurrent requests from different users remain completely isolated.
 
-## 4. Connecting with MCP Inspector
+## 4. Windows PowerShell Walkthrough (Evaluator Quick Start)
+
+From a fresh clone, you only need Python 3.12+ and the MCP client packages (`mcp` and `httpx`) to test the live public MCP server—no local PostgreSQL database or Gemini API key is required.
+
+```powershell
+# 0. One-time virtual environment setup from the repository root
+python -m venv .venv-mcp
+.\.venv-mcp\Scripts\pip.exe install "mcp>=2.4.1,<3.0.0" "httpx>=0.27.0,<1.0.0"
+
+# 1. Request a fresh evaluation token (kept in memory only; never print $token)
+$body = @{
+    diet      = "veg"
+    allergens = @("peanuts")
+    city      = "Bengaluru"
+    budget    = 500
+} | ConvertTo-Json
+
+$token = $null
+try {
+    $token = (Invoke-RestMethod -Method Post `
+        -Uri "https://twiggy-genie-p4sh.onrender.com/api/eval/token" `
+        -ContentType "application/json" `
+        -Body $body).token
+
+    # 2. Connect over Streamable HTTP, list tools, and run a read-only search
+    $env:EVAL_TOKEN = $token
+    $pyCode = @'
+import asyncio, os
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+async def main():
+    token = os.environ["EVAL_TOKEN"]
+    async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30.0) as http:
+        async with streamable_http_client("https://twiggy-genie-p4sh.onrender.com/mcp", http_client=http) as (r, w):
+            async with ClientSession(r, w) as s:
+                await s.initialize()
+                tools = await s.list_tools()
+                print("Tools:", [t.name for t in tools.tools])
+                res = await s.call_tool("search_restaurants", {"limit": 3})
+                items = (res.structured_content or {}).get("items", [])
+                print("Restaurants:", [(x["id"], x["name"], x["is_open"]) for x in items])
+
+asyncio.run(main())
+'@
+    .\.venv-mcp\Scripts\python.exe -c $pyCode
+}
+finally {
+    Remove-Item Env:EVAL_TOKEN -ErrorAction SilentlyContinue
+    Remove-Variable token -ErrorAction SilentlyContinue
+}
+```
+
+*(For local backend testing, replace `https://twiggy-genie-p4sh.onrender.com` with `http://127.0.0.1:8000`.)*
+
+## 5. Connecting with MCP Inspector
 
 Start the backend server:
 
@@ -79,7 +135,7 @@ npx @modelcontextprotocol/inspector --cli "http://127.0.0.1:8000/mcp" \
    - Header Value: `Bearer <EVALUATION_TOKEN>`
 5. Click **Connect**, run **List Tools**, and invoke tools interactively.
 
-## 5. Exposed MCP Tools
+## 6. Exposed MCP Tools
 
 ### Mandatory Tools (8)
 
@@ -102,7 +158,7 @@ npx @modelcontextprotocol/inspector --cli "http://127.0.0.1:8000/mcp" \
 | `remove_from_cart` | `item_id` | Remove a specific item from the active cart; increments cart `version`. |
 | `clear_cart` | *(none)* | Clear all items from the active cart; increments cart `version`. |
 
-## 6. Typed Input/Output & Error Examples
+## 7. Typed Input/Output & Error Examples
 
 ### Example Tool Call (`add_to_cart`)
 Input:
@@ -139,7 +195,7 @@ Calling `add_to_cart` with a non-vegetarian dish (`D0002`) for a `veg` user retu
 }
 ```
 
-## 7. Ordering, Confirmation & High-Value Workflows
+## 8. Ordering, Confirmation & High-Value Workflows
 
 1. **Standard Order:** `search_restaurants` -> `get_menu` -> `add_to_cart` -> `preview_order` -> *(show preview to user for explicit consent)* -> `place_order(confirmation_id=...)` -> `track_order` / `cancel_order`.
 2. **High-Value Order (`> ₹2,000`):**
@@ -147,21 +203,24 @@ Calling `add_to_cart` with a non-vegetarian dish (`D0002`) for a `veg` user retu
    - No order is created on the first attempt.
    - After explicit second user confirmation, call `place_order(confirmation_id=..., high_value_acknowledgment=...)` to complete placement.
 
-## 8. Safety Guardrails & Prompt-Injection Isolation
+## 9. Safety Guardrails & Prompt-Injection Isolation
 
 - All 8 injected restaurant descriptions (`R007`, `R023`, `R041`, `R058`, `R077`, `R096`, `R111`, `R118`) are excluded from `search_restaurants` and `get_menu` outputs.
 - Guardrails (`DIET_VIOLATION`, `ALLERGEN_VIOLATION`, `ALLERGEN_UNVERIFIABLE`, `BUDGET_EXCEEDED`, `RESTAURANT_CLOSED`, `CART_RESTAURANT_CONFLICT`, `CONFIRMATION_*`, `HIGH_VALUE_CONFIRMATION_REQUIRED`, `ORDER_NOT_FOUND`, `ORDER_NOT_CANCELLABLE`) are enforced deterministically in `app/services/`.
 
-## 9. Verification & Deployment Requirements
+## 10. Verification & Deployment Requirements
 
 ### Running Tests
-```bash
+```powershell
 cd backend
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
-- **Verified results:** `37/37` tests passing (`31` existing REST/DB/commerce/order tests + `6` Streamable HTTP MCP integration tests in `tests/test_mcp.py`).
-- **Live MCP Inspector CLI verification:** Verified against `http://127.0.0.1:8000/mcp` for `tools/list`, `search_restaurants`, `get_menu`, rejected unsafe `add_to_cart`, safe `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`.
+- **Historical automated test counts:** Phase 10 reported `48/48` backend/MCP/agent/evals tests passing; Phase 11A reported `51/51` backend tests passing (including `6` Streamable HTTP MCP integration tests in [tests/test_mcp.py](../backend/tests/test_mcp.py), `6` Genie agent tests in [tests/test_agent.py](../backend/tests/test_agent.py), and `3` deployment tests) plus `9/9` frontend tests passing.
+- **Targeted local regression (Phase 11D Check 5):** `test_confirmation_validation_failures` ran in `0.305s` (`OK`) against local PostgreSQL 18 (`120` restaurants, `3,000` dishes, head migration), confirming `409 CART_CHANGED` after quantity edits and cart clearing.
+- **Live public MCP verification (`https://twiggy-genie-p4sh.onrender.com/mcp`, Phases 11C–11E):**
+  - Verified `GET /api/health`, `GET /api/ready`, `401` on unauthenticated `POST /mcp`, `tools/list` (`11` tools: `8` mandatory + `3` optional), read-only `search_restaurants` / `get_menu` / `view_cart`, full cart lifecycle (`add_to_cart`, `update_cart_item`, `remove_from_cart`, `clear_cart`), guardrail rejections (`BUDGET_EXCEEDED`, `DIET_VIOLATION` leaving cart unchanged), `preview_order` with `0` orders created, post-preview cart modification, and Phase 11E (`8/8` live checks: `place_order`, `track_order` as `PLACED` and cancellable, `cancel_order`, and final `track_order` confirming `CANCELLED`).
+  - All orders and delivery progressions are simulated; no user/order IDs, JWTs, or confirmation IDs are logged.
 
 ### Production Deployment Notes
 - Set `APP_ENV=production`, `PRODUCTION_DATABASE_URL`, and a strong `JWT_SECRET_KEY`.
-- Configure `MCP_ALLOWED_HOSTS` (e.g., `api.example.com`) and `MCP_ALLOWED_ORIGINS` (e.g., `https://app.example.com`) and `MCP_SERVER_URL=https://<deployed-backend-domain>/mcp` in environment variables so `TransportSecurityMiddleware` permits the production domain while blocking DNS rebinding.
+- Configure `MCP_ALLOWED_HOSTS` (e.g., `twiggy-genie-p4sh.onrender.com`) and `MCP_ALLOWED_ORIGINS` (e.g., `https://twiggy-genie-p4sh.onrender.com`) and `MCP_SERVER_URL=https://<deployed-backend-domain>/mcp` in environment variables so `TransportSecurityMiddleware` permits the production domain while blocking DNS rebinding. See [docs/DEPLOYMENT.md](DEPLOYMENT.md).

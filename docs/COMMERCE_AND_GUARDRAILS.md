@@ -39,7 +39,7 @@ Request-level `diet` filters may only **narrow** compatibility (`jain` > `veg` >
 ## 4. Allergen Normalization & Safety
 
 - Canonical dataset allergens: `dairy`, `gluten`, `soy`, `peanut`, `tree_nut`, `egg`, `shellfish`.
-- Aliases normalized via [allergens.py](file:///D:/Twiggy%20Genie/backend/app/core/allergens.py) (e.g., `peanuts` → `peanut`, `tree nuts` → `tree_nut`, `eggs` → `egg`).
+- Aliases normalized via [allergens.py](../backend/app/core/allergens.py) (e.g., `peanuts` → `peanut`, `tree nuts` → `tree_nut`, `eggs` → `egg`).
 - `dish.allergens == []` indicates an explicit absence of dataset allergens.
 - `dish.allergens IS NULL` or an unrecognized allergen token returns `422 ALLERGEN_UNVERIFIABLE` (conservative rejection).
 - Any intersection with profile or stricter request allergens returns `422 ALLERGEN_VIOLATION`.
