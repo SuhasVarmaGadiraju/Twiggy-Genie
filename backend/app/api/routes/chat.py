@@ -26,6 +26,7 @@ from app.agent.schemas import (
 )
 from app.agent.streaming import format_sse_event
 from app.api.deps import get_current_profile
+from app.core.config import get_settings
 from app.core.security import bearer_scheme, get_current_user
 from app.db.session import SessionLocal, get_db
 from app.models import User, UserProfile
@@ -47,6 +48,9 @@ def _resolve_mcp_url(request: Request) -> str:
     override = getattr(request.app.state, "mcp_url_override", None)
     if override:
         return str(override)
+    settings = get_settings()
+    if settings.app_env == "production":
+        return settings.internal_mcp_endpoint
     base = str(request.base_url).rstrip("/")
     return f"{base}/mcp"
 

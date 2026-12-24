@@ -1,9 +1,11 @@
 import asyncio
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy import text
 
 from app.api.routes.auth import router as auth_router
 from app.api.routes.cart import router as cart_router
@@ -14,7 +16,7 @@ from app.api.routes.orders import router as orders_router
 from app.api.routes.profile import router as profile_router
 from app.core.config import get_settings
 from app.core.exceptions import CommerceError
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, engine
 from app.mcp import create_mcp_http_app, mcp_http_app, mcp_server
 from app.services.order_simulator import reconcile_active_orders
 
@@ -22,7 +24,43 @@ settings = get_settings()
 _mcp_asgi_holder: dict[str, object] = {"app": mcp_http_app}
 
 
+def _resolve_frontend_dist_dir() -> Path | None:
+    candidates = []
+    if settings.frontend_dist_dir.strip():
+        candidates.append(Path(settings.frontend_dist_dir.strip()))
+    repo_root = Path(__file__).resolve().parents[2]
+    candidates.extend([repo_root / "frontend" / "dist", Path("/app/frontend_dist")])
+    for cand in candidates:
+        if cand.is_dir() and (cand / "index.html").is_file():
+            return cand.resolve()
+    return None
+
+
 async def _mcp_asgi_dispatch(scope, receive, send) -> None:
+    if scope.get("type") == "http":
+        path = scope.get("path", "")
+        method = scope.get("method", "GET").upper()
+        if path == "/mcp":
+            target = _mcp_asgi_holder["app"]
+            await target(scope, receive, send)  # type: ignore[misc]
+            return
+        if path == "/api" or path.startswith("/api/"):
+            resp = JSONResponse(status_code=404, content={"detail": "Not Found"})
+            await resp(scope, receive, send)
+            return
+        dist_dir = _resolve_frontend_dist_dir()
+        if dist_dir is not None and method in {"GET", "HEAD"}:
+            rel_path = path.lstrip("/")
+            if rel_path:
+                candidate = (dist_dir / rel_path).resolve()
+                if candidate.is_relative_to(dist_dir) and candidate.is_file():
+                    resp = FileResponse(candidate)
+                    await resp(scope, receive, send)
+                    return
+            resp = FileResponse(dist_dir / "index.html")
+            await resp(scope, receive, send)
+            return
+
     target = _mcp_asgi_holder["app"]
     await target(scope, receive, send)  # type: ignore[misc]
 
@@ -106,6 +144,23 @@ def health_check() -> dict[str, str]:
         "service": settings.app_name,
         "environment": settings.app_env,
     }
+
+
+@app.get("/api/ready", tags=["health"])
+def readiness_check() -> JSONResponse:
+    """Verify PostgreSQL connectivity without calling any LLM provider."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return JSONResponse(
+            status_code=200,
+            content={"status": "ready", "database": "ok"},
+        )
+    except Exception:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "database": "unavailable"},
+        )
 
 
 # Mount the Streamable HTTP MCP app at "/" so its internal "/mcp" route
