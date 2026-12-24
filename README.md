@@ -4,8 +4,8 @@ Full-stack AI-assisted food discovery and ordering platform built on the Twiggy 
 
 ## Current Project Status
 
-- **Completed (Phases 1–9):** Dataset analysis, monorepo setup, PostgreSQL + Alembic schema (`0001`–`0006`), idempotent seeding (120 restaurants, 3,000 dishes), JWT/Argon2id authentication & profiles, `POST /api/eval/token`, restaurant/menu discovery, ETA & availability services, deterministic dietary/allergen/budget guardrails, persistent versioned carts, secure order preview & confirmation, high-value (> ₹2,000) two-stage confirmation, transactional order placement, restart-safe order status simulator, tracking + SSE stream, cancellation, authenticated Streamable HTTP MCP server (`/mcp`), Genie multi-turn AI agent (`gemini-3.5-flash-lite` / Groq), and full React + Tailwind CSS frontend UI (`Login`, `Register`, `GenieDashboard`, `Profile`, `Orders`, `OrderDetails`).
-- **Pending Future Phases (Phase 10):** End-to-end `evals/` harness against the 40 intents and production deployment.
+- **Completed (Phases 1–10):** Dataset analysis, monorepo setup, PostgreSQL + Alembic schema (`0001`–`0006`), idempotent seeding (120 restaurants, 3,000 dishes), JWT/Argon2id authentication & profiles, `POST /api/eval/token`, restaurant/menu discovery, ETA & availability services, deterministic dietary/allergen/budget guardrails, persistent versioned carts, secure order preview & confirmation, high-value (> ₹2,000) two-stage confirmation, transactional order placement, restart-safe order status simulator, tracking + SSE stream, cancellation, authenticated Streamable HTTP MCP server (`/mcp`), Genie multi-turn AI agent (`gemini-3.5-flash-lite` / Groq), React + Tailwind CSS frontend UI, and reproducible 40-intent `evals/` benchmark.
+- **Pending Future Work:** Production deployment.
 
 ## Repository Structure
 
@@ -23,7 +23,7 @@ Full-stack AI-assisted food discovery and ordering platform built on the Twiggy 
 │   │   ├── schemas/      # Pydantic request/response contracts
 │   │   ├── services/     # Reusable catalog, cart, ETA, availability, guardrails, order & simulator services
 │   │   └── main.py       # FastAPI application, CORS, error handler, MCP mount, and simulator lifespan
-│   ├── tests/            # 44 isolated backend, MCP, and Genie agent integration tests
+│   ├── tests/            # 48 isolated backend, MCP, Genie agent, and evals tests
 │   └── requirements.txt
 ├── frontend/             # React + Vite + Tailwind CSS + Vitest application
 │   ├── src/
@@ -94,3 +94,23 @@ npm run dev
 ```
 
 Open `http://localhost:5173` in your browser.
+
+## Evaluation Results (Phase 10)
+
+Executed against `gemini-3.5-flash-lite` over the live Streamable HTTP `/mcp` server and PostgreSQL 18 (see [evals/README.md](file:///D:/Twiggy-genie/evals/README.md)):
+
+| Metric | Result |
+| :--- | :--- |
+| Total Supplied Intents | 40 |
+| Actually Completed Intents | 39 (`1` transient `HTTP_502` on `#4`) |
+| Successful Intents | 35 |
+| Failed Intents | 4 (`#1`, `#5`, `#15`, `#29`) |
+| Provider Errors | 1 (`HTTP_502`) |
+| Task Success Percentage | 89.74% (`35 / 39`) |
+| Constraint Violations | 0 |
+| Average MCP Tool Calls | 3.36 |
+| Average Latency | 12,897 ms |
+| Actual Token Usage | 1,226,198 input / 7,364 output |
+| Estimated List Cost / Actual Free-Tier | $0.386269 / $0.00 |
+
+After updating [prompts.py](file:///D:/Twiggy-genie/backend/app/agent/prompts.py) for Intent `#1`, re-running `--ids 1,4` achieved `2/2 PASS` (`0` violations).
